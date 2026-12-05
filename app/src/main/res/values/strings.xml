@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hide Photos</string>
+    <string name="service_desc">Covers profile pictures with a grey circle in WhatsApp, WhatsApp Business and Viber. It reads nothing and sends nothing: it only looks where the pictures are on the screen.</string>
+</resources>

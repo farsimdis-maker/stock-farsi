@@ -1,0 +1,186 @@
+package dz.farsi.photohide;
+
+import android.accessibilityservice.AccessibilityService;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/** Watches WhatsApp and Viber and draws a grey circle over every profile picture. */
+public class HideService extends AccessibilityService {
+
+    private static final Set<String> APPS = new HashSet<>(Arrays.asList(
+            "com.whatsapp", "com.whatsapp.w4b", "com.viber.voip"));
+
+    /** Words in a view id that mean "this is a person's picture". */
+    private static final String[] PHOTO_WORDS = {
+            "photo", "avatar", "picture", "profile", "contact_image", "contact_icon",
+            "participant_icon", "participant_image", "group_icon"};
+
+    /** Words that mean "this is a button, not a person". */
+    private static final String[] SKIP_WORDS = {
+            "emoji", "attach", "camera", "send", "voice", "mic", "back", "menu", "search",
+            "sticker", "gif", "call", "video", "more", "close", "keyboard", "settings",
+            "navigate", "share", "forward", "reply"};
+
+    private static final int MAX_NODES = 4000;
+
+    private WindowManager wm;
+    private CoverView cover;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean scanQueued = false;
+
+    private final Runnable quickScan = () -> { scanQueued = false; scan(); };
+    private final Runnable settleScan = this::scan;
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        wm = getSystemService(WindowManager.class);
+        cover = new CoverView(this);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        if (Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        try {
+            wm.addView(cover, lp);
+        } catch (Exception e) {
+            cover = null;
+        }
+    }
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (cover == null) return;
+        if (!scanQueued) {
+            scanQueued = true;
+            handler.postDelayed(quickScan, 16);
+        }
+        // One more scan after things stop moving (end of scroll or animation).
+        handler.removeCallbacks(settleScan);
+        handler.postDelayed(settleScan, 250);
+    }
+
+    private void scan() {
+        if (cover == null) return;
+        List<Rect> found = new ArrayList<>();
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            for (AccessibilityWindowInfo w : windows) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root == null) continue;
+                CharSequence pkg = root.getPackageName();
+                if (pkg == null || !APPS.contains(pkg.toString())) continue;
+                collect(root, found);
+            }
+        } catch (Exception ignored) {
+            // A window closed while we were reading it; the next event will fix it.
+        }
+        cover.setCovers(found);
+    }
+
+    private void collect(AccessibilityNodeInfo root, List<Rect> out) {
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        float dp = getResources().getDisplayMetrics().density;
+        ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
+        stack.push(root);
+        int count = 0;
+        while (!stack.isEmpty() && count < MAX_NODES) {
+            AccessibilityNodeInfo n = stack.pop();
+            count++;
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            if (isPersonPicture(n, r, screenW, dp)) {
+                out.add(r);
+                continue; // no need to look inside a picture
+            }
+            for (int i = n.getChildCount() - 1; i >= 0; i--) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) stack.push(c);
+            }
+        }
+    }
+
+    private static boolean isPersonPicture(AccessibilityNodeInfo n, Rect r, int screenW, float dp) {
+        if (!n.isVisibleToUser()) return false;
+        int w = r.width(), h = r.height();
+        if (w < 16 * dp || h < 16 * dp) return false;
+
+        String id = lower(n.getViewIdResourceName());
+        int slash = id.indexOf(":id/");
+        if (slash >= 0) id = id.substring(slash + 4);
+        String desc = lower(n.getContentDescription());
+        String cls = lower(n.getClassName());
+
+        if (hasWord(id, SKIP_WORDS) && !hasWord(id, PHOTO_WORDS)) return false;
+        if (hasWholeWord(desc, SKIP_WORDS)) return false;
+
+        // 1) The app itself names this view as a photo / avatar / picture.
+        if (hasWord(id, PHOTO_WORDS)) return true;
+
+        // 2) A round-ish picture of normal avatar size on the left side of a list row.
+        if (!cls.contains("image")) return false;
+        float ratio = (float) w / h;
+        boolean square = ratio > 0.85f && ratio < 1.18f;
+        boolean avatarSize = w >= 28 * dp && w <= 72 * dp;
+        boolean onLeft = r.left < screenW * 0.3f;
+        return square && avatarSize && onLeft;
+    }
+
+    private static boolean hasWord(String text, String[] words) {
+        if (text.isEmpty()) return false;
+        for (String w : words) if (text.contains(w)) return true;
+        return false;
+    }
+
+    /** Like hasWord, but "mic" does not match inside a name such as "Michel". */
+    private static boolean hasWholeWord(String text, String[] words) {
+        if (text.isEmpty()) return false;
+        for (String part : text.split("[^\\p{L}]+")) {
+            for (String w : words) if (part.equals(w)) return true;
+        }
+        return false;
+    }
+
+    private static String lower(CharSequence s) {
+        return s == null ? "" : s.toString().toLowerCase(Locale.ROOT);
+    }
+
+    @Override
+    public void onInterrupt() { }
+
+    @Override
+    public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        if (cover != null && wm != null) {
+            try { wm.removeView(cover); } catch (Exception ignored) { }
+        }
+        cover = null;
+        super.onDestroy();
+    }
+}

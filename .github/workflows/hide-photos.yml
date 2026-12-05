@@ -1,0 +1,44 @@
+name: Build Hide Photos APK
+
+on:
+  push:
+    branches: [hide-photos-app]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Rename
+        run: cp app/build/outputs/apk/release/app-release.apk HidePhotos.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HidePhotos-apk
+          path: HidePhotos.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "hide-photos-v${{ github.run_number }}" HidePhotos.apk \
+            --target hide-photos-app --latest=false --prerelease \
+            --title "Hide Photos v${{ github.run_number }}" \
+            --notes "Download HidePhotos.apk and install it on the phone."
