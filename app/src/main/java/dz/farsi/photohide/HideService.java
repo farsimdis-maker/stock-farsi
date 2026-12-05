@@ -92,6 +92,7 @@ public class HideService extends AccessibilityService {
     private void scan() {
         if (cover == null) return;
         List<Rect> found = new ArrayList<>();
+        List<Rect> lists = new ArrayList<>();
         try {
             List<AccessibilityWindowInfo> windows = getWindows();
             for (AccessibilityWindowInfo w : windows) {
@@ -100,7 +101,7 @@ public class HideService extends AccessibilityService {
                 if (root == null) continue;
                 CharSequence pkg = root.getPackageName();
                 if (pkg == null || !APPS.contains(pkg.toString())) continue;
-                collect(root, found);
+                collect(root, found, lists);
                 if (wantReport && pkg.toString().equals("com.viber.voip")) {
                     lastReport = report(root); // keeps the newest screen until copied
                 }
@@ -108,27 +109,81 @@ public class HideService extends AccessibilityService {
         } catch (Exception ignored) {
             // A window closed while we were reading it; the next event will fix it.
         }
-        cover.setCovers(found);
+        cover.setCovers(buildCircles(found, lists), buildBars(found, lists));
     }
 
-    private void collect(AccessibilityNodeInfo root, List<Rect> out) {
+    /** Lists that had a bar last time keep it, so the bar never blinks while scrolling. */
+    private final List<Rect> lastBarLists = new ArrayList<>();
+
+    private boolean isBarList(Rect list, List<Rect> lists) {
+        if (list == null) return false;
+        int n = 0;
+        for (Rect l : lists) if (list.equals(l)) n++;
+        return n >= 2 || lastBarLists.contains(list);
+    }
+
+    private List<Rect> buildCircles(List<Rect> pics, List<Rect> lists) {
+        List<Rect> out = new ArrayList<>();
+        for (int i = 0; i < pics.size(); i++) {
+            if (!isBarList(lists.get(i), lists)) out.add(pics.get(i));
+        }
+        return out;
+    }
+
+    /** One fixed bar per list: covers the whole picture column, from the top to the bottom of the list. */
+    private List<Rect> buildBars(List<Rect> pics, List<Rect> lists) {
+        float dp = getResources().getDisplayMetrics().density;
+        int pad = Math.round(4 * dp);
+        List<Rect> listKeys = new ArrayList<>();
+        List<Rect> bars = new ArrayList<>();
+        for (int i = 0; i < pics.size(); i++) {
+            Rect list = lists.get(i);
+            if (!isBarList(list, lists)) continue;
+            Rect p = pics.get(i);
+            int k = listKeys.indexOf(list);
+            if (k < 0) {
+                listKeys.add(list);
+                bars.add(new Rect(p.left - pad, list.top, p.right + pad, list.bottom));
+            } else {
+                Rect b = bars.get(k);
+                b.left = Math.min(b.left, p.left - pad);
+                b.right = Math.max(b.right, p.right + pad);
+            }
+        }
+        lastBarLists.clear();
+        lastBarLists.addAll(listKeys);
+        return bars;
+    }
+
+    /** Finds pictures. For each one, also notes the scrolling list it sits in (or null). */
+    private void collect(AccessibilityNodeInfo root, List<Rect> out, List<Rect> outLists) {
         int screenW = getResources().getDisplayMetrics().widthPixels;
         float dp = getResources().getDisplayMetrics().density;
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
+        ArrayDeque<Rect> listStack = new ArrayDeque<>();
+        Rect none = new Rect();
         stack.push(root);
+        listStack.push(none);
         int count = 0;
         while (!stack.isEmpty() && count < MAX_NODES) {
             AccessibilityNodeInfo n = stack.pop();
+            Rect list = listStack.pop();
             count++;
             Rect r = new Rect();
             n.getBoundsInScreen(r);
             if (isPersonPicture(n, r, screenW, dp)) {
                 out.add(r);
+                outLists.add(list == none ? null : list);
                 continue; // no need to look inside a picture
+            }
+            String cls = lower(n.getClassName());
+            Rect childList = list;
+            if (n.isScrollable() || cls.contains("recyclerview") || cls.contains("listview")) {
+                childList = r;
             }
             for (int i = n.getChildCount() - 1; i >= 0; i--) {
                 AccessibilityNodeInfo c = n.getChild(i);
-                if (c != null) stack.push(c);
+                if (c != null) { stack.push(c); listStack.push(childList); }
             }
         }
     }

@@ -14,6 +14,7 @@ import java.util.List;
 public class CoverView extends View {
 
     private final List<Rect> covers = new ArrayList<>();
+    private final List<Rect> bars = new ArrayList<>();
     private final Paint grey = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint white = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int[] myPos = new int[2];
@@ -25,17 +26,23 @@ public class CoverView extends View {
         white.setColor(0xFFECEFF1);
     }
 
-    public void setCovers(List<Rect> list) {
-        if (list.equals(covers)) return;
+    public void setCovers(List<Rect> list, List<Rect> barList) {
+        if (list.equals(covers) && barList.equals(bars)) return;
         covers.clear();
         covers.addAll(list);
+        bars.clear();
+        bars.addAll(barList);
         invalidate();
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (covers.isEmpty()) return;
+        if (covers.isEmpty() && bars.isEmpty()) return;
         getLocationOnScreen(myPos);
+        for (Rect b : bars) {
+            tmp.set(b.left - myPos[0], b.top - myPos[1], b.right - myPos[0], b.bottom - myPos[1]);
+            canvas.drawRect(tmp, grey);
+        }
         for (Rect r : covers) {
             float l = r.left - myPos[0], t = r.top - myPos[1];
             float w = r.width(), h = r.height();
