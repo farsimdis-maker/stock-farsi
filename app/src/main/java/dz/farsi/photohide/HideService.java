@@ -91,8 +91,9 @@ public class HideService extends AccessibilityService {
 
     private void scan() {
         if (cover == null) return;
-        List<Rect> found = new ArrayList<>();
-        List<Rect> lists = new ArrayList<>();
+        List<Rect> circles = new ArrayList<>();
+        List<Rect> bars = new ArrayList<>();
+        List<Rect> barLists = new ArrayList<>();
         try {
             List<AccessibilityWindowInfo> windows = getWindows();
             for (AccessibilityWindowInfo w : windows) {
@@ -101,7 +102,16 @@ public class HideService extends AccessibilityService {
                 if (root == null) continue;
                 CharSequence pkg = root.getPackageName();
                 if (pkg == null || !APPS.contains(pkg.toString())) continue;
+                List<Rect> found = new ArrayList<>();
+                List<Rect> lists = new ArrayList<>();
+                byId.clear();
                 collect(root, found, lists);
+                if (isChatScreen(found, lists)) {
+                    circles.addAll(found); // inside a chat: circles only
+                } else {
+                    circles.addAll(buildCircles(found, lists));
+                    bars.addAll(buildBars(found, lists, barLists));
+                }
                 if (wantReport && pkg.toString().equals("com.viber.voip")) {
                     lastReport = report(root); // keeps the newest screen until copied
                 }
@@ -109,7 +119,26 @@ public class HideService extends AccessibilityService {
         } catch (Exception ignored) {
             // A window closed while we were reading it; the next event will fix it.
         }
-        cover.setCovers(buildCircles(found, lists), buildBars(found, lists));
+        lastBarLists.clear();
+        lastBarLists.addAll(barLists);
+        cover.setCovers(circles, bars);
+    }
+
+    /** A chat (or a profile page) has a photo at the top that is not part of a list. */
+    private boolean isChatScreen(List<Rect> pics, List<Rect> lists) {
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        for (int i = 0; i < pics.size(); i++) {
+            if (lists.get(i) == null && pics.get(i).top < screenH * 0.2f) return true;
+        }
+        return false;
+    }
+
+    /** Pictures that the app itself names "photo"/"avatar" (more reliable than shape guesses). */
+    private final List<Rect> byId = new ArrayList<>();
+
+    private static int median(List<Integer> v) {
+        java.util.Collections.sort(v);
+        return v.get(v.size() / 2);
     }
 
     /** Lists that had a bar last time keep it, so the bar never blinks while scrolling. */
@@ -130,28 +159,40 @@ public class HideService extends AccessibilityService {
         return out;
     }
 
-    /** One fixed bar per list: covers the whole picture column, from the top to the bottom of the list. */
-    private List<Rect> buildBars(List<Rect> pics, List<Rect> lists) {
+    /**
+     * One fixed bar per list, over the photo column only.
+     * It starts at the first photo (so the filters and "Archived" stay visible)
+     * and goes down to the bottom of the list.
+     */
+    private List<Rect> buildBars(List<Rect> pics, List<Rect> lists, List<Rect> barListsOut) {
         float dp = getResources().getDisplayMetrics().density;
         int pad = Math.round(4 * dp);
-        List<Rect> listKeys = new ArrayList<>();
         List<Rect> bars = new ArrayList<>();
+        List<Rect> done = new ArrayList<>();
         for (int i = 0; i < pics.size(); i++) {
             Rect list = lists.get(i);
-            if (!isBarList(list, lists)) continue;
-            Rect p = pics.get(i);
-            int k = listKeys.indexOf(list);
-            if (k < 0) {
-                listKeys.add(list);
-                bars.add(new Rect(p.left - pad, list.top, p.right + pad, list.bottom));
-            } else {
-                Rect b = bars.get(k);
-                b.left = Math.min(b.left, p.left - pad);
-                b.right = Math.max(b.right, p.right + pad);
+            if (!isBarList(list, lists) || done.contains(list)) continue;
+            done.add(list);
+            List<Integer> lefts = new ArrayList<>(), rights = new ArrayList<>(), heights = new ArrayList<>();
+            boolean listHasIds = false;
+            for (int j = 0; j < pics.size(); j++) {
+                if (list.equals(lists.get(j)) && byId.contains(pics.get(j))) listHasIds = true;
             }
+            int minTop = Integer.MAX_VALUE;
+            for (int j = 0; j < pics.size(); j++) {
+                if (!list.equals(lists.get(j))) continue;
+                Rect p = pics.get(j);
+                if (listHasIds && !byId.contains(p)) continue; // e.g. the "Archived" box icon
+                lefts.add(p.left); rights.add(p.right); heights.add(p.height());
+                minTop = Math.min(minTop, p.top);
+            }
+            if (heights.isEmpty()) continue;
+            int rowH = median(heights);
+            int top = minTop - pad;
+            if (top - list.top < rowH * 1.5f) top = list.top; // scrolled down: cover from the top of the list
+            bars.add(new Rect(median(lefts) - pad, top, median(rights) + pad, list.bottom));
+            barListsOut.add(list);
         }
-        lastBarLists.clear();
-        lastBarLists.addAll(listKeys);
         return bars;
     }
 
@@ -173,6 +214,7 @@ public class HideService extends AccessibilityService {
             n.getBoundsInScreen(r);
             if (isPersonPicture(n, r, screenW, dp)) {
                 out.add(r);
+                if (hasWord(idOf(n), PHOTO_WORDS)) byId.add(r);
                 outLists.add(list == none ? null : list);
                 continue; // no need to look inside a picture
             }
@@ -247,6 +289,12 @@ public class HideService extends AccessibilityService {
         boolean avatarSize = w >= 24 * dp && w <= 80 * dp;
         boolean onLeft = r.left < screenW * 0.3f;
         return square && avatarSize && onLeft;
+    }
+
+    private static String idOf(AccessibilityNodeInfo n) {
+        String id = lower(n.getViewIdResourceName());
+        int slash = id.indexOf(":id/");
+        return slash >= 0 ? id.substring(slash + 4) : id;
     }
 
     private static boolean hasWord(String text, String[] words) {
