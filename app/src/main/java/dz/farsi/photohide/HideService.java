@@ -102,8 +102,7 @@ public class HideService extends AccessibilityService {
                 if (pkg == null || !APPS.contains(pkg.toString())) continue;
                 collect(root, found);
                 if (wantReport && pkg.toString().equals("com.viber.voip")) {
-                    lastReport = report(root);
-                    wantReport = false;
+                    lastReport = report(root); // keeps the newest screen until copied
                 }
             }
         } catch (Exception ignored) {

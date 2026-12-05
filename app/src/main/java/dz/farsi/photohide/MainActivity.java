@@ -106,6 +106,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "No report yet. Turn the app ON, then tap Viber report.", Toast.LENGTH_LONG).show();
                 return;
             }
+            HideService.wantReport = false;
             ClipboardManager cm = getSystemService(ClipboardManager.class);
             cm.setPrimaryClip(ClipData.newPlainText("report", r));
             Toast.makeText(this, "Copied. Now paste it to Claude.", Toast.LENGTH_LONG).show();
