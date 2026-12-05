@@ -39,6 +39,10 @@ public class HideService extends AccessibilityService {
 
     private static final int MAX_NODES = 4000;
 
+    /** Set by the main screen when the user asks for a Viber report. */
+    static volatile boolean wantReport = false;
+    static volatile String lastReport = null;
+
     private WindowManager wm;
     private CoverView cover;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -97,6 +101,10 @@ public class HideService extends AccessibilityService {
                 CharSequence pkg = root.getPackageName();
                 if (pkg == null || !APPS.contains(pkg.toString())) continue;
                 collect(root, found);
+                if (wantReport && pkg.toString().equals("com.viber.voip")) {
+                    lastReport = report(root);
+                    wantReport = false;
+                }
             }
         } catch (Exception ignored) {
             // A window closed while we were reading it; the next event will fix it.
@@ -126,6 +134,40 @@ public class HideService extends AccessibilityService {
         }
     }
 
+    /** Layout only (view types, ids, sizes) — no names, no messages. */
+    private String report(AccessibilityNodeInfo root) {
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        float dp = getResources().getDisplayMetrics().density;
+        StringBuilder sb = new StringBuilder("HidePhotos Viber report\n");
+        ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
+        ArrayDeque<Integer> depths = new ArrayDeque<>();
+        stack.push(root); depths.push(0);
+        int lines = 0;
+        while (!stack.isEmpty() && lines < 400) {
+            AccessibilityNodeInfo n = stack.pop();
+            int d = depths.pop();
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            String cls = n.getClassName() == null ? "?" : n.getClassName().toString();
+            cls = cls.substring(cls.lastIndexOf('.') + 1);
+            String id = n.getViewIdResourceName() == null ? "" : n.getViewIdResourceName();
+            id = id.replace("com.viber.voip:id/", "");
+            sb.append(d).append(' ').append(cls).append(' ').append(id)
+              .append(' ').append(Math.round(r.width() / dp)).append('x').append(Math.round(r.height() / dp))
+              .append('@').append(Math.round(r.left / dp)).append(',').append(Math.round(r.top / dp))
+              .append(n.isVisibleToUser() ? "" : " hidden")
+              .append(n.getContentDescription() != null ? " desc" : "")
+              .append(isPersonPicture(n, r, screenW, dp) ? " COVERED" : "")
+              .append('\n');
+            lines++;
+            for (int i = n.getChildCount() - 1; i >= 0; i--) {
+                AccessibilityNodeInfo c = n.getChild(i);
+                if (c != null) { stack.push(c); depths.push(d + 1); }
+            }
+        }
+        return sb.toString();
+    }
+
     private static boolean isPersonPicture(AccessibilityNodeInfo n, Rect r, int screenW, float dp) {
         if (!n.isVisibleToUser()) return false;
         int w = r.width(), h = r.height();
@@ -144,10 +186,11 @@ public class HideService extends AccessibilityService {
         if (hasWord(id, PHOTO_WORDS)) return true;
 
         // 2) A round-ish picture of normal avatar size on the left side of a list row.
-        if (!cls.contains("image")) return false;
+        boolean image = cls.contains("image") || cls.contains("avatar") || cls.contains("photo");
+        if (!image) return false;
         float ratio = (float) w / h;
         boolean square = ratio > 0.85f && ratio < 1.18f;
-        boolean avatarSize = w >= 28 * dp && w <= 72 * dp;
+        boolean avatarSize = w >= 24 * dp && w <= 80 * dp;
         boolean onLeft = r.left < screenW * 0.3f;
         return square && avatarSize && onLeft;
     }

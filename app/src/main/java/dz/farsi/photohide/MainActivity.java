@@ -1,6 +1,9 @@
 package dz.farsi.photohide;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.widget.Toast;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.graphics.Color;
@@ -74,6 +77,41 @@ public class MainActivity extends Activity {
         off.setPadding(0, dp(20), 0, 0);
         off.setTextColor(Color.GRAY);
         box.addView(off);
+
+        TextView rep = text("If photos still show in Viber:\n"
+                + "1. Tap \"Viber report\". Viber opens. Wait 3 seconds.\n"
+                + "2. Come back here and tap \"Copy report\".\n"
+                + "3. Paste it to Claude. (It has no names or messages.)", 14);
+        rep.setGravity(Gravity.START);
+        rep.setPadding(0, dp(28), 0, dp(8));
+        box.addView(rep);
+
+        Button startRep = new Button(this);
+        startRep.setText("Viber report");
+        startRep.setOnClickListener(v -> {
+            HideService.lastReport = null;
+            HideService.wantReport = true;
+            Intent i = getPackageManager().getLaunchIntentForPackage("com.viber.voip");
+            if (i != null) startActivity(i);
+            else Toast.makeText(this, "Viber not found", Toast.LENGTH_LONG).show();
+        });
+        box.addView(startRep, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        Button copyRep = new Button(this);
+        copyRep.setText("Copy report");
+        copyRep.setOnClickListener(v -> {
+            String r = HideService.lastReport;
+            if (r == null) {
+                Toast.makeText(this, "No report yet. Turn the app ON, then tap Viber report.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            ClipboardManager cm = getSystemService(ClipboardManager.class);
+            cm.setPrimaryClip(ClipData.newPlainText("report", r));
+            Toast.makeText(this, "Copied. Now paste it to Claude.", Toast.LENGTH_LONG).show();
+        });
+        box.addView(copyRep, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.WHITE);
